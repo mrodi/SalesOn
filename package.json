@@ -1,0 +1,14 @@
+{
+  "name": "saleson-source-pilot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deals": "node collectors/deals.mjs",
+    "test:ozon-api": "node --test collectors/ozon-api.test.mjs",
+    "test:collector": "node --test collectors/*.test.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.62.1"
+  }
+}

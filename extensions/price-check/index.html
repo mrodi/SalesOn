@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SalesOn · Проверка цен</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="index.mjs"></script>
+</head>
+<body>
+  <main>
+    <header class="brand">
+      <img src="emblem.png" alt="Весёлый жук нажимает зелёный переключатель Sales" width="132" height="132">
+      <div>
+        <h1>SalesOn</h1>
+        <p>Сравнение цен<span id="extension-version" hidden></span></p>
+      </div>
+    </header>
+    <div class="catalog-tabs" role="tablist" aria-label="Категории товаров">
+      <button id="phone-tab" type="button" role="tab" aria-selected="true" aria-controls="phone-panel">Смартфоны</button>
+      <button id="goods-tab" type="button" role="tab" aria-selected="false" aria-controls="goods-panel" tabindex="-1">Другое</button>
+    </div>
+    <div id="phone-panel" role="tabpanel" aria-labelledby="phone-tab">
+    <div class="dashboard-controls">
+      <section id="filters" aria-labelledby="filters-title">
+        <h2 id="filters-title">Фильтры</h2>
+        <form id="scan">
+          <div class="product-fields">
+            <label>Бренд <select name="brand"></select></label>
+            <label>Модель <select name="model"></select></label>
+            <label>Память <select name="storage"></select></label>
+            <label>Версия <select name="version"></select></label>
+          </div>
+          <div class="custom-fields">
+            <label id="custom-brand" hidden>Другой бренд <input name="brandText" maxlength="35"></label>
+            <label id="custom-model" hidden>Название модели <input name="modelText" maxlength="60"></label>
+          </div>
+          <div class="comparison-controls">
+            <label>Мин. за телефон, ₽ <input name="minimumPrice" type="number" min="0" placeholder="Без минимума"></label>
+            <label>Лимит, ₽ <input name="threshold" type="number" min="1" value="50000" required></label>
+            <label>Сравнивать
+              <select name="basis">
+                <option value="phone">Цену телефона</option>
+                <option value="total">Телефон, пошлину и доставку</option>
+              </select>
+            </label>
+            <button id="shop-trigger" class="secondary shop-trigger" type="button" popovertarget="shop-options">
+              Магазины <span id="shop-selection" class="shop-selection"></span>
+            </button>
+          </div>
+          <div class="filter-actions">
+            <button id="run" type="submit">Проверить сейчас</button>
+            <details id="additional-filters"><summary>Дополнительно <span id="pin-count"></span></summary>
+              <div class="additional-fields">
+                <label>Город для поиска <input name="city" placeholder="Укажите свой город" maxlength="60" required></label>
+                <label>Закреплённые карточки <textarea name="pins" rows="2" maxlength="20500" placeholder="По одной ссылке на строку"></textarea></label>
+              </div>
+            </details>
+          </div>
+        </form>
+        <p id="status" role="status"></p>
+        <ul id="live-progress" aria-label="Ход проверки" hidden></ul>
+      </section>
+      <section id="monitor" aria-labelledby="monitor-title">
+        <h2 id="monitor-title">Отслеживание</h2>
+        <div class="watch-controls">
+          <label>Интервал <select name="interval" form="scan"></select></label>
+          <button id="watch" type="button">Отслеживать</button>
+          <button id="cancel-edit" type="button" class="secondary" hidden>Отменить правку</button>
+        </div>
+        <p id="watch-status" role="status"></p>
+        <ul id="watches"></ul>
+        <p id="watch-empty" hidden>Пока нет отслеживаний</p>
+        <details id="telegram"><summary>Telegram <span id="telegram-badge">Подключить</span></summary>
+          <div id="telegram-connected" hidden>
+            <label class="choice"><input id="telegram-enabled" type="checkbox"> Уведомлять в Telegram</label>
+            <div class="actions">
+              <button type="button" class="secondary" id="telegram-test">Отправить тест</button>
+              <button type="button" class="secondary" id="telegram-disconnect">Отключить бота</button>
+            </div>
+          </div>
+          <form id="telegram-form">
+            <label><span>Токен бота из <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a></span>
+              <input name="token" type="password" autocomplete="off" spellcheck="false" maxlength="125" required>
+            </label>
+            <button>Получить ссылку</button>
+          </form>
+          <div id="telegram-pair" class="actions" hidden>
+            <a id="telegram-link" href="https://t.me/" target="_blank" rel="noopener noreferrer">Открыть бота и нажать «Старт»</a>
+            <button id="telegram-connect" type="button">Подключить</button>
+          </div>
+          <p id="telegram-status" role="status"></p>
+        </details>
+      </section>
+    </div>
+    <section id="results">
+      <div class="results-header">
+        <div id="results-heading" hidden>
+          <h2 id="results-title">Проверенные карточки</h2>
+          <p id="summary"></p>
+        </div>
+        <div id="resale-reference">
+          <div class="resale-line">
+            <div>
+              <h2>Ориентир для продажи</h2>
+              <strong id="resale-price" hidden></strong>
+            </div>
+            <button type="button" class="secondary" id="resale-search">Проверить Авито</button>
+          </div>
+          <p id="resale-status" role="status" hidden></p>
+          <a id="resale-link" href="https://www.avito.ru/" target="_blank" rel="noopener noreferrer" hidden>Открыть поиск на Авито</a>
+          <details id="resale-details" hidden>
+            <summary id="resale-details-label">Детали проверки</summary>
+            <p id="resale-evidence"></p>
+            <ol id="resale-examples" hidden></ol>
+          </details>
+        </div>
+      </div>
+      <div id="market-results" hidden>
+        <details id="market-coverage" hidden>
+          <summary>Проверка по магазинам</summary>
+          <ul id="platforms" aria-label="Площадки"></ul>
+        </details>
+        <div id="offer-groups"></div>
+        <details id="other-offers" hidden>
+          <summary>Другие предложения <span id="other-offers-count"></span></summary>
+          <div id="other-offers-table"></div>
+        </details>
+      </div>
+    </section>
+    </div>
+    <div id="goods-panel" role="tabpanel" aria-labelledby="goods-tab" hidden>
+      <section aria-labelledby="goods-title">
+        <h2 id="goods-title">Поиск товаров</h2>
+        <form id="goods-search">
+          <label>Название и характеристики
+            <input id="goods-query" name="query" type="search" placeholder="Название товара или ссылка на карточку" minlength="2" maxlength="2048" required>
+          </label>
+          <label>Цена от, ₽
+            <input id="goods-min-price" name="minimumPrice" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Без минимума" aria-describedby="goods-price-error">
+          </label>
+          <label>Цена до, ₽
+            <input id="goods-max-price" name="maximumPrice" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Без максимума" aria-describedby="goods-price-error">
+          </label>
+          <button id="goods-shop-trigger" class="secondary shop-trigger" type="button" popovertarget="shop-options">
+            Магазины <span id="goods-shop-selection" class="shop-selection"></span>
+          </button>
+          <button id="goods-run" type="submit">Найти цены</button>
+        </form>
+        <p id="goods-price-error" role="alert"></p>
+        <p id="goods-status" role="status"></p>
+        <ul id="goods-progress" class="source-list" aria-label="Ход поиска" hidden></ul>
+      </section>
+      <section id="goods-results" aria-labelledby="goods-results-title" hidden>
+        <h2 id="goods-results-title">Предложения</h2>
+        <div class="goods-summary-line">
+          <p id="goods-summary" role="status"></p>
+          <button type="button" class="secondary" id="goods-reset-price" hidden>Сбросить цены</button>
+        </div>
+        <table class="offer-table goods-table" role="table">
+          <thead role="rowgroup"><tr role="row"><th scope="col">Товар</th><th scope="col">Цена товара</th><th scope="col">Условия</th></tr></thead>
+          <tbody id="goods-rows" role="rowgroup"></tbody>
+        </table>
+        <details id="goods-coverage" hidden>
+          <summary>Проверка по магазинам</summary>
+          <ul id="goods-platforms" class="source-list" aria-label="Площадки"></ul>
+        </details>
+      </section>
+    </div>
+    <div id="shop-options" popover role="group" aria-label="Магазины">
+      <ul id="shop-list"></ul>
+      <details id="shop-add"><summary>Добавить магазин</summary>
+        <form id="shop-form">
+          <label>Сайт магазина <input name="site" placeholder="https://shop.example" required></label>
+          <label>Название <input name="shopName" maxlength="60" placeholder="Необязательно"></label>
+          <label>Адрес поиска <input name="searchTemplate" placeholder="https://shop.example/search?q={query}"></label>
+          <button>Добавить</button>
+        </form>
+      </details>
+      <p id="shop-status" role="status"></p>
+    </div>
+    <template id="offer-table"><table class="offer-table" role="table">
+      <thead role="rowgroup"><tr role="row"><th scope="col">Магазин и продавец</th><th scope="col">Версия и память</th><th scope="col">Сумма для сравнения</th><th scope="col">Условия</th></tr></thead>
+      <tbody role="rowgroup"></tbody>
+    </table></template>
+  </main>
+</body>
+</html>

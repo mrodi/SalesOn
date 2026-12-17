@@ -1,0 +1,23 @@
+.local/
+node_modules/
+/dist/
+/playwright-report/
+/test-results/
+__pycache__/
+.DS_Store
+Thumbs.db
+.env
+.env.local
+.env.*
+!.env.example
+
+# Local experiments and captured marketplace data
+/research/
+/docs/
+/extensions/ozon-collector/
+/collectors/ozon-browser.mjs
+/collectors/ozon-search.mjs
+/collectors/ozon-background.test.mjs
+/collectors/prepare-fixture.py
+/collectors/update-research-status.mjs
+/collectors/fixtures/ozon-card-*.html
