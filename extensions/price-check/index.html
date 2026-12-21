@@ -145,11 +145,30 @@
           <button id="goods-shop-trigger" class="secondary shop-trigger" type="button" popovertarget="shop-options">
             Магазины <span id="goods-shop-selection" class="shop-selection"></span>
           </button>
-          <button id="goods-run" type="submit">Найти цены</button>
+          <div class="goods-actions">
+            <label class="goods-watch-choice"><input id="goods-watch" type="checkbox"> Добавить в отслеживание</label>
+            <label id="goods-interval-field" hidden>Интервал <select id="goods-interval"></select></label>
+            <button type="button" class="secondary" id="goods-cancel-edit" hidden>Отменить правку</button>
+            <button id="goods-run" type="submit">Найти цены</button>
+            <button id="goods-avito" type="button" class="secondary">Найти на Авито</button>
+          </div>
         </form>
         <p id="goods-price-error" role="alert"></p>
         <p id="goods-status" role="status"></p>
         <ul id="goods-progress" class="source-list" aria-label="Ход поиска" hidden></ul>
+      </section>
+      <section id="goods-avito-results" aria-labelledby="goods-avito-title" hidden>
+        <h2 id="goods-avito-title">Объявления Авито</h2>
+        <p id="goods-avito-status" role="status"></p>
+        <table class="offer-table goods-table" role="table" hidden>
+          <thead role="rowgroup"><tr role="row"><th scope="col">Товар</th><th scope="col">Цена</th><th scope="col">Состояние</th></tr></thead>
+          <tbody id="goods-avito-rows" role="rowgroup"></tbody>
+        </table>
+        <a id="goods-avito-link" class="avito-search-link" target="_blank" rel="noopener noreferrer" hidden>Открыть поиск на Авито</a>
+      </section>
+      <section id="goods-monitor" aria-labelledby="goods-monitor-title" hidden>
+        <h2 id="goods-monitor-title">Отслеживание товаров</h2>
+        <ul id="goods-watches" class="watches"></ul>
       </section>
       <section id="goods-results" aria-labelledby="goods-results-title" hidden>
         <h2 id="goods-results-title">Предложения</h2>

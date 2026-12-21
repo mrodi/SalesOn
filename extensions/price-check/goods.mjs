@@ -85,6 +85,11 @@ export function inGoodsPriceRange(price, { minimumPrice, maximumPrice }) {
   return (minimumPrice == null || price >= minimumPrice) && (maximumPrice == null || price <= maximumPrice);
 }
 
+export function goodsRangeLabel({ minimumPrice, maximumPrice }, rub) {
+  return [minimumPrice != null && `от ${rub(minimumPrice)}`, maximumPrice != null && `до ${rub(maximumPrice)}`]
+    .filter(Boolean).join(' ');
+}
+
 export function pickGoodsCards(entries, lookup, productLink, limit) {
   const eligible = entries.filter(entry => lookup.accepts(entry.title));
   const links = items => items.map(entry => productLink(entry.url)).filter(Boolean);

@@ -2,10 +2,10 @@ import { catalog, productName, storageLabel, storageOptions, versions } from './
 import { alarmPrefix, intervals, settingsOf, watchKey } from './monitor.mjs';
 import { cardLink, groupOffers, marketplaces, matchesThreshold, ratingLabel } from './market.mjs';
 import { historyKey, withHistory } from './history.mjs';
-import { resaleOrigin, resaleSearchUrl, searchResale } from './resale.mjs';
+import { avitoGoodsSearchUrl, resaleOrigin, resaleSearchUrl, searchAvitoGoods, searchResale } from './resale.mjs';
 import { disabledShops, disabledShopsKey, savedShops, shopPermission, shopsKey, shopSettings } from './shops.mjs';
 import { telegramOrigin } from './telegram.mjs';
-import { inGoodsPriceRange } from './goods.mjs';
+import { goodsRangeLabel, inGoodsPriceRange } from './goods.mjs';
 
 const extensionVersion = document.querySelector('#extension-version');
 const release = chrome.runtime.getManifest?.().version;
@@ -510,11 +510,15 @@ function appendWatchIssue(row, watch) {
 
 function renderWatch(watch) {
   const { product, minimumPrice, threshold, basis, city } = watch.settings;
+  const goods = watch.settings.kind === 'goods';
   const item = document.createElement('li');
   item.dataset.watchId = watch.id;
-  const title = [productName(product), product.storage && storageLabel(product.storage), product.version !== 'any' && versions[product.version]].filter(Boolean).join(' · ');
+  const title = goods ? (watch.lastResult?.rows[0]?.title && cardLink(watch.settings.query)
+    ? watch.lastResult.rows[0].title : watch.settings.query)
+    : [productName(product), product.storage && storageLabel(product.storage), product.version !== 'any' && versions[product.version]].filter(Boolean).join(' · ');
+  const feedback = goods ? goodsStatus : watchStatus;
   const hasAlert = Boolean(watch.lastAlert?.results);
-  const name = watch.lastResult || hasAlert ? action(title, () => showWatchResults(watch, !watch.lastResult)) : document.createElement('strong');
+  const name = watch.lastResult || hasAlert ? action(title, () => showWatchResults(watch, !watch.lastResult), feedback) : document.createElement('strong');
   name.className = 'watch-name';
   name.textContent = title;
   name.title = city;
@@ -530,9 +534,15 @@ function renderWatch(watch) {
     return action(label, () => {
       menu.hidePopover();
       return callback();
-    });
+    }, feedback);
   }
   menu.append(menuAction('Изменить', () => {
+    if (goods) {
+      if (goodsPort) throw new Error('Сначала завершите текущий поиск.');
+      populateGoodsWatch(watch.settings, watch.id);
+      goodsMin.focus();
+      return;
+    }
     editId = watch.id;
     populate(watch.settings);
     watchButton.textContent = 'Сохранить отслеживание';
@@ -543,15 +553,19 @@ function renderWatch(watch) {
   menu.append(menuAction('Удалить', async () => {
     await send('delete', { id: watch.id });
     if (editId === watch.id) clearEdit();
+    if (goodsEditId === watch.id) clearGoodsEdit();
   }));
 
   const row = document.createElement('div');
   row.className = 'watch-meta';
   const target = document.createElement('span');
-  const amount = document.createElement('strong');
-  amount.textContent = rub(threshold);
-  if (minimumPrice) target.append(`Телефон от ${rub(minimumPrice)} · `);
-  target.append('Ниже ', amount, basis === 'phone' ? ' за телефон' : ' с расходами');
+  if (goods) target.textContent = goodsRangeLabel(watch.settings, rub);
+  else {
+    const amount = document.createElement('strong');
+    amount.textContent = rub(threshold);
+    if (minimumPrice) target.append(`Телефон от ${rub(minimumPrice)} · `);
+    target.append('Ниже ', amount, basis === 'phone' ? ' за телефон' : ' с расходами');
+  }
   const next = document.createElement('span');
   next.className = 'watch-next';
   next.textContent = watch.enabled ? 'Ожидает расписания' : 'Пауза';
@@ -562,15 +576,29 @@ function renderWatch(watch) {
   return item;
 }
 
+const watchListSize = new ResizeObserver(() => {
+  if (list.children.length <= 4) return;
+  const firstRows = [...list.children].slice(0, 4);
+  const height = firstRows.reduce((total, row) => total + row.getBoundingClientRect().height, 0);
+  if (height) list.style.maxBlockSize = `${height}px`;
+});
+
 function renderWatches(watches) {
   const focused = document.activeElement?.closest('[data-watch-id]');
+  const fromGoods = focused?.parentElement === goodsWatches;
   const focusedName = document.activeElement?.matches('button.watch-name');
-  const items = watches.map(renderWatch);
-  list.replaceChildren(...items);
-  watchEmpty.hidden = Boolean(items.length);
+  const phones = watches.filter(watch => watch.settings.kind !== 'goods').map(renderWatch);
+  const goods = watches.filter(watch => watch.settings.kind === 'goods').map(renderWatch);
+  watchListSize.disconnect();
+  list.style.removeProperty('max-block-size');
+  list.replaceChildren(...phones);
+  if (phones.length > 4) for (const item of phones.slice(0, 4)) watchListSize.observe(item);
+  goodsWatches.replaceChildren(...goods);
+  watchEmpty.hidden = Boolean(phones.length);
+  document.querySelector('#goods-monitor').hidden = !goods.length;
   if (focused) {
-    const replacement = items.find(item => item.dataset.watchId === focused.dataset.watchId);
-    const control = replacement?.querySelector(focusedName ? 'button.watch-name' : '.watch-menu-button') ?? watchButton;
+    const replacement = (fromGoods ? goods : phones).find(item => item.dataset.watchId === focused.dataset.watchId);
+    const control = replacement?.querySelector(focusedName ? 'button.watch-name' : '.watch-menu-button') ?? (fromGoods ? goodsRun : watchButton);
     control.focus({ preventScroll: true });
   }
   refreshNextChecks().catch(console.error);
@@ -579,7 +607,7 @@ function renderWatches(watches) {
 async function refreshNextChecks() {
   const alarms = new Map((await chrome.alarms.getAll()).map(alarm => [alarm.name, alarm.scheduledTime]));
   const today = new Date().toDateString();
-  for (const node of list.querySelectorAll('[data-alarm]')) {
+  for (const node of document.querySelectorAll('#watches [data-alarm], #goods-watches [data-alarm]')) {
     const next = alarms.get(node.dataset.alarm);
     const date = new Date(next);
     node.textContent = !next ? 'Ожидает расписания' : date.toDateString() === today ? `Следующая в ${clock.format(date)}` : `Следующая · ${when(date)}`;
@@ -593,6 +621,14 @@ async function showWatchResults(watch, notification = false) {
     return;
   }
   const settings = { ...watch.settings };
+  if (settings.kind === 'goods') {
+    if (goodsPort) throw new Error('Сначала завершите текущий поиск.');
+    populateGoodsWatch(settings);
+    displayGoods(snapshot);
+    goodsStatus.textContent = `Проверено ${when(snapshot.checkedAt)}.`;
+    goodsResults.scrollIntoView();
+    return;
+  }
   const saved = (await chrome.storage.local.get(historyKey))[historyKey] ?? {};
   const comparison = withHistory(snapshot, saved, settings, notification);
   previousDisplay = { comparison, settings, notification };
@@ -773,6 +809,11 @@ const goodsMax = document.querySelector('#goods-max-price');
 const goodsPriceError = document.querySelector('#goods-price-error');
 const goodsResetPrice = document.querySelector('#goods-reset-price');
 const goodsRun = document.querySelector('#goods-run');
+const goodsWatch = document.querySelector('#goods-watch');
+const goodsInterval = document.querySelector('#goods-interval');
+const goodsIntervalField = document.querySelector('#goods-interval-field');
+const goodsCancelEdit = document.querySelector('#goods-cancel-edit');
+const goodsWatches = document.querySelector('#goods-watches');
 const goodsStatus = document.querySelector('#goods-status');
 const goodsProgress = document.querySelector('#goods-progress');
 const goodsResults = document.querySelector('#goods-results');
@@ -781,7 +822,41 @@ const goodsCoverage = document.querySelector('#goods-coverage');
 const goodsPreferencesKey = 'saleson-goods-query';
 let goodsPort;
 let goodsDisplay;
+let goodsEditId;
+options(goodsInterval, intervals.map(size => [size, intervalLabel(size)]));
+goodsInterval.value = '10';
 goodsQuery.value = localStorage.getItem(goodsPreferencesKey) ?? '';
+
+function updateGoodsActions() {
+  goodsIntervalField.hidden = !goodsWatch.checked;
+  goodsRun.textContent = goodsPort ? 'Отменить поиск' : goodsEditId ? 'Сохранить отслеживание'
+    : goodsWatch.checked ? 'Начать отслеживание' : 'Найти цены';
+}
+
+function clearGoodsEdit() {
+  goodsEditId = undefined;
+  goodsWatch.checked = false;
+  goodsWatch.disabled = false;
+  goodsCancelEdit.hidden = true;
+  updateGoodsActions();
+}
+
+function populateGoodsWatch(settings, id) {
+  showCatalogTab(document.querySelector('#goods-tab'));
+  goodsQuery.value = settings.query;
+  goodsMin.value = settings.minimumPrice ?? '';
+  goodsMax.value = settings.maximumPrice ?? '';
+  goodsInterval.value = String(settings.interval);
+  goodsEditId = id;
+  goodsWatch.checked = Boolean(id);
+  goodsWatch.disabled = Boolean(id);
+  goodsCancelEdit.hidden = !id;
+  updateGoodsActions();
+  updateGoodsPrices();
+}
+
+goodsWatch.addEventListener('change', updateGoodsActions);
+goodsCancelEdit.addEventListener('click', clearGoodsEdit);
 
 function goodsPriceRange() {
   return {
@@ -870,7 +945,7 @@ function finishGoods() {
   const port = goodsPort;
   goodsPort = undefined;
   port?.disconnect();
-  goodsRun.textContent = 'Найти цены';
+  updateGoodsActions();
   goodsRun.classList.remove('cancel-scan');
   goodsProgress.hidden = true;
 }
@@ -882,9 +957,87 @@ goodsRun.addEventListener('click', event => {
   goodsStatus.textContent = 'Поиск отменён.';
 });
 
-goodsForm.addEventListener('submit', event => {
+const goodsAvitoButton = document.querySelector('#goods-avito');
+const goodsAvitoResults = document.querySelector('#goods-avito-results');
+const goodsAvitoStatus = document.querySelector('#goods-avito-status');
+const goodsAvitoRows = document.querySelector('#goods-avito-rows');
+const goodsAvitoLink = document.querySelector('#goods-avito-link');
+let goodsAvitoSearch;
+
+function showAvitoGoods(offers) {
+  goodsAvitoRows.replaceChildren();
+  for (const offer of offers) {
+    const row = goodsAvitoRows.insertRow();
+    row.setAttribute('role', 'row');
+    const product = row.insertCell();
+    const link = document.createElement('a');
+    link.href = offer.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = offer.title;
+    product.append(link);
+    if (offer.place) {
+      const location = document.createElement('small');
+      location.className = 'seller-rating';
+      location.textContent = offer.place;
+      product.append(location);
+    }
+    const price = document.createElement('strong');
+    price.className = 'compared-price';
+    price.textContent = rub(offer.price);
+    row.insertCell().append(price);
+    row.insertCell().textContent = offer.condition;
+    for (const cell of row.cells) cell.setAttribute('role', 'cell');
+  }
+  goodsAvitoRows.closest('table').hidden = !offers.length;
+}
+
+goodsAvitoButton.addEventListener('click', async () => {
+  if (goodsAvitoSearch) {
+    goodsAvitoSearch.abort();
+    return;
+  }
+  if (!goodsForm.reportValidity()) return;
+  const settings = { query: goodsQuery.value.trim(), ...goodsPriceRange() };
+  let url;
+  try { url = avitoGoodsSearchUrl(settings.query, settings); }
+  catch (error) { goodsStatus.textContent = error.message; return; }
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(85000)]);
+  goodsAvitoSearch = controller;
+  goodsAvitoButton.textContent = 'Отменить поиск на Авито';
+  goodsAvitoResults.hidden = false;
+  goodsAvitoStatus.textContent = `Ищу «${settings.query}» на Авито…`;
+  goodsAvitoLink.href = url;
+  goodsAvitoLink.hidden = true;
+  showAvitoGoods([]);
+  const found = [];
+  try {
+    if (!await chrome.permissions.request({ origins: [`${resaleOrigin}/*`, 'https://avito.ru/*'] })) {
+      throw new Error('Chrome не разрешил доступ к Авито.');
+    }
+    signal.throwIfAborted();
+    const result = await searchAvitoGoods(chrome, url, settings, signal, offer => {
+      found.push(offer);
+      showAvitoGoods(found.sort((a, b) => a.price - b.price));
+    });
+    goodsAvitoStatus.textContent = result.offers.length ? `«${settings.query}» · найдено ${result.offers.length}`
+      : !result.checked && result.candidates ? 'Не удалось прочитать карточки Авито.'
+        : 'Новых товаров и б/у в состоянии нового не найдено.';
+    goodsAvitoLink.hidden = Boolean(result.offers.length);
+  } catch (error) {
+    goodsAvitoStatus.textContent = controller.signal.aborted ? 'Поиск на Авито отменён.'
+      : signal.aborted ? 'Авито не ответило вовремя.' : error.message;
+    goodsAvitoLink.hidden = controller.signal.aborted;
+  } finally {
+    goodsAvitoSearch = undefined;
+    goodsAvitoButton.textContent = 'Найти на Авито';
+  }
+});
+
+goodsForm.addEventListener('submit', async event => {
   event.preventDefault();
-  if (goodsPort) return;
+  if (goodsPort || goodsRun.disabled) return;
   const query = goodsQuery.value.trim();
   const direct = cardLink(query);
   const active = direct ? [direct.source] : [...marketplaces, ...shops].filter(source => !skipShops.has(source.id));
@@ -893,11 +1046,24 @@ goodsForm.addEventListener('submit', event => {
     document.querySelector('#goods-shop-trigger').focus();
     return;
   }
+  const settings = { query, city: fields.city.value.trim(), ...goodsPriceRange() };
+  if (goodsWatch.checked) {
+    goodsRun.disabled = true;
+    try {
+      await send('save', { settings: { ...settings, kind: 'goods', interval: Number(goodsInterval.value) }, id: goodsEditId });
+      localStorage.setItem(goodsPreferencesKey, query);
+      clearGoodsEdit();
+      goodsStatus.textContent = 'Отслеживание включено. Первая проверка в очереди.';
+    } catch (error) {
+      goodsStatus.textContent = error.message;
+    } finally { goodsRun.disabled = false; }
+    return;
+  }
   try {
     const port = chrome.runtime.connect({ name: 'goods-scan' });
     goodsPort = port;
     localStorage.setItem(goodsPreferencesKey, query);
-    goodsRun.textContent = 'Отменить поиск';
+    updateGoodsActions();
     goodsRun.classList.add('cancel-scan');
     goodsStatus.textContent = 'Поиск в очереди.';
     goodsDisplay = undefined;
@@ -929,7 +1095,7 @@ goodsForm.addEventListener('submit', event => {
       finishGoods();
       goodsStatus.textContent = error || 'Соединение с проверкой прервалось.';
     });
-    port.postMessage({ settings: { query, city: fields.city.value.trim(), ...goodsPriceRange() } });
+    port.postMessage({ settings });
   } catch (error) {
     finishGoods();
     goodsStatus.textContent = error.message;

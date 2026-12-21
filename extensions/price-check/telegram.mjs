@@ -1,5 +1,6 @@
 import { productName, storageLabel } from './catalog.mjs';
-import { ratingLabel } from './market.mjs';
+import { cardLink, ratingLabel } from './market.mjs';
+import { goodsRangeLabel } from './goods.mjs';
 
 export const telegramOrigin = 'https://api.telegram.org/*';
 const configKey = 'saleson-telegram';
@@ -22,6 +23,17 @@ function offerText(row, basis) {
 }
 
 export function telegramDigest(settings, rows) {
+  if (settings.kind === 'goods') {
+    const name = cardLink(settings.query) ? rows[0]?.title ?? 'Товар' : settings.query;
+    const label = [name, settings.city].filter(Boolean).join(' · ');
+    const title = `${label}\nНайдено ${rows.length} · ${goodsRangeLabel(settings, rub)}`;
+    const parts = rows.map(row => {
+      const source = [row.source, row.seller].filter(Boolean).join(' · ');
+      const details = [source, rub(row.best.price), row.best.condition].filter(Boolean).join(' · ');
+      return `<a href="${escape(row.url)}">${escape(row.title)}</a>\n${escape(details)}`;
+    });
+    return { title, html: `<b>${escape(title)}</b>\n\n${parts.join('\n\n')}` };
+  }
   const label = `${productName(settings.product)} · ${storageLabel(settings.product.storage)} · ${settings.city}`;
   const basis = settings.basis === 'phone' ? 'за телефон' : rows.some(row => row.shipping == null) ? 'по известным расходам' : 'с расходами';
   const title = `${label}\nНайдено ${rows.length} · ниже ${rub(settings.threshold)} ${basis}`;

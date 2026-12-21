@@ -82,6 +82,31 @@ test('reads public Avito markup and verifies price and condition in the full lis
       assert.equal(await read(canonical, details, 'card', '1', listing.pathname), undefined);
     });
 
+    await t.test('reads a non-phone listing and its like-new description', async () => {
+      const item = new URL('/ryazan/bytovaya_tehnika/pylesos_970001017', search);
+      const body = `<h1>Пылесос</h1><p data-marker="item-view/price-value">6 500 ₽</p>
+        <div data-marker="item-view/item-params-list">Состояние: Б/у</div>
+        <div data-marker="item-view/item-description"><p>Пылесос с насадками.</p><p>Состояние нового.</p></div>`;
+      const card = await read(item, body, 'goods-card');
+      assert.equal(card.state, 'Б/у');
+      assert.equal(card.price, 6500);
+      assert.match(card.description, /Состояние нового/);
+      assert.equal(await read(item, body, 'card'), undefined);
+    });
+
+    await t.test('selects the marketplace’s New filter and reports its checked state', async () => {
+      await page.goto(search.href);
+      await page.setContent(`<meta charset="utf-8"><main><h1>Пылесосы</h1>
+        <aside><div><h3>Состояние</h3><label><input id="condition-new" type="checkbox">Новое</label></div></aside>
+        <div data-marker="catalog-serp"><div data-marker="item"><h2><a href="${listing.href}">${title}</a></h2></div></div></main>`);
+      const readMode = mode => page.evaluate(({ source, mode }) => new Function(`return (${source})`)()(mode, '', '1'),
+        { source: String(inspectResalePage), mode });
+      assert.equal((await readMode('goods-search')).newOnly, false);
+      assert.deepEqual(await readMode('goods-filter-new'), { requested: true });
+      assert.equal(await page.locator('#condition-new').isChecked(), true);
+      assert.equal((await readMode('goods-search')).newOnly, true);
+    });
+
     await t.test('distinguishes a protection page and a sold listing from an empty search', async () => {
       assert.deepEqual(await read(search, '<h1>Проверяем браузер</h1>', 'search'), { blocked: true });
       assert.deepEqual(await read(listing, '<h1>Объявление в архиве</h1>', 'card'), { unavailable: true });

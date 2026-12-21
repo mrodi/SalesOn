@@ -3,7 +3,7 @@ import { scanMarket, scanPrices } from './browser.mjs';
 import { canCheckThreshold, cardLink, extractGoodsOffer, groupOffers, makeComparison, marketplaces, matchesThreshold, offerKey, offerRowKey } from './market.mjs';
 import { historyKey, productKey, recordPrices } from './history.mjs';
 import { disabledShops, savedShops, shopLink } from './shops.mjs';
-import { goodsLookup } from './goods.mjs';
+import { goodsLookup, inGoodsPriceRange } from './goods.mjs';
 
 export const intervals = [5, 10, 15, 30, 60, 120, 360, 720, 1440];
 export const watchKey = 'saleson-watches';
@@ -76,12 +76,34 @@ export async function collectPrices(settings, progress, signal, partial) {
   return { ...comparison, coverage, skippedPins, checkedAt: Date.now() };
 }
 
-export async function collectGoods({ query, city, minimumPrice, maximumPrice }, progress, signal, partial) {
+function goodsSearchOf(query) {
   const value = typeof query === 'string' ? query.trim() : '';
   const direct = value.length <= 2048 && cardLink(value);
   if (!direct && /^https?:\/\//iu.test(value)) throw new Error('Вставьте полную ссылку на карточку товара поддерживаемого магазина.');
-  const lookup = direct ? { query: `Карточка ${direct.source.name}`, directUrl: value, pattern: '.', matches: () => true }
-    : { ...goodsLookup(value), minimumPrice, maximumPrice };
+  return direct ? { query: `Карточка ${direct.source.name}`, directUrl: value, pattern: '.', matches: () => true } : goodsLookup(value);
+}
+
+function goodsWatchSettings({ query, city = '', minimumPrice = null, maximumPrice = null, interval = 10 }) {
+  const search = goodsSearchOf(query);
+  if ([minimumPrice, maximumPrice].some(price => price !== null && (!Number.isFinite(price) || price < 0))
+    || (minimumPrice !== null && maximumPrice !== null && minimumPrice > maximumPrice)) {
+    throw new Error('Проверьте диапазон цен.');
+  }
+  if (minimumPrice === null && maximumPrice === null) throw new Error('Укажите цену от или до для отслеживания.');
+  if (typeof city !== 'string' || city.trim().length > 60 || !intervals.includes(interval)) {
+    throw new Error('Проверьте город и интервал отслеживания.');
+  }
+  return { kind: 'goods', query: search.directUrl ?? search.query, city: city.trim(), minimumPrice, maximumPrice, interval };
+}
+
+function watchKeyOf(settings) {
+  if (settings.kind !== 'goods') return productKey(settings);
+  const query = cardLink(settings.query) ? offerKey(settings.query) : settings.query.toLowerCase();
+  return JSON.stringify(['goods', query, settings.city.toLowerCase()]);
+}
+
+export async function collectGoods({ query, city, minimumPrice, maximumPrice }, progress, signal, partial) {
+  const lookup = { ...goodsSearchOf(query), minimumPrice, maximumPrice };
   city = typeof city === 'string' ? city.trim() : '';
   if (city.length > 60) throw new Error('Проверь город поиска в фильтрах смартфонов.');
   const offers = new Map();
@@ -93,8 +115,9 @@ export async function collectGoods({ query, city, minimumPrice, maximumPrice }, 
     partial?.({ query: lookup.query, rows: getRows(), coverage: [] });
   };
   let scans;
-  if (direct) {
-    scans = [await scanMarket(direct.source, city, [], progress ?? (() => {}), undefined, signal, onCard, lookup)];
+  if (lookup.directUrl) {
+    const { source } = cardLink(lookup.directUrl);
+    scans = [await scanMarket(source, city, [], progress ?? (() => {}), undefined, signal, onCard, lookup)];
   } else {
     const [shops, disabled] = await Promise.all([savedShops(), disabledShops()]);
     if ([...marketplaces, ...shops].every(shop => disabled.has(shop.id))) throw new Error('Отметь хотя бы один магазин для проверки.');
@@ -110,7 +133,7 @@ export async function collectGoods({ query, city, minimumPrice, maximumPrice }, 
   return { query: lookup.query, rows, coverage, checkedAt: Date.now() };
 }
 
-export function createMonitor(api, collect = collectPrices, telegram) {
+export function createMonitor(api, collect = collectPrices, telegram, collectGoodsPrices = collectGoods) {
   const active = new Map();
   let metadata = Promise.resolve();
   let scans = Promise.resolve();
@@ -162,9 +185,12 @@ export function createMonitor(api, collect = collectPrices, telegram) {
   async function notify(watch, matches) {
     const { product, basis } = watch.settings;
     const [row] = matches;
-    const title = `${productName(product)} · найдено ${matches.length}`;
+    const goods = watch.settings.kind === 'goods';
+    const name = goods ? (cardLink(watch.settings.query) ? row.title : watch.settings.query) : productName(product);
+    const title = `${name} · найдено ${matches.length}`;
     const pendingDelivery = basis === 'total' && row.shipping == null;
-    const what = basis === 'phone' ? 'за телефон' : pendingDelivery ? 'по известным расходам' : 'с пошлиной и доставкой';
+    const what = goods ? 'за товар' : basis === 'phone' ? 'за телефон' : pendingDelivery ? 'по известным расходам' : 'с пошлиной и доставкой';
+    const storage = goods ? '' : ` · ${storageLabel(row.storage)}`;
     const condition = row.best.condition ? ` · ${row.best.condition}` : '';
     const duty = row.duty === null ? '' : ` · пошлина ${row.approximateDuty ? '≈' : ''}${rub(row.duty)}`;
     const timing = row.timeLeft ? ` · до конца акции было ${row.timeLeft}` : '';
@@ -172,7 +198,7 @@ export function createMonitor(api, collect = collectPrices, telegram) {
     if ((await api.notifications.getPermissionLevel()) !== 'granted') throw new Error('Chrome блокирует уведомления.');
     await api.notifications.create(alertPrefix + watch.id, {
       type: 'basic', iconUrl: 'notification.png', title,
-      message: `Минимум ${note}${rub(row.sortPrice)} ${what} · ${row.source} · ${storageLabel(row.storage)}${condition}${duty}${timing}. Нажмите, чтобы открыть список.`,
+      message: `Минимум ${note}${rub(row.sortPrice)} ${what} · ${row.source}${storage}${condition}${duty}${timing}. Нажмите, чтобы открыть список.`,
     });
   }
 
@@ -181,9 +207,8 @@ export function createMonitor(api, collect = collectPrices, telegram) {
     if (!matches.length && complete) {
       for (const key of next.keys()) if (!unverified.has(key)) next.delete(key);
     }
-    for (const row of comparable) {
-      if (!matchesThreshold(row)) next.delete(offerRowKey(row));
-    }
+    const eligible = new Set(matches.map(offerRowKey));
+    for (const row of comparable) if (!eligible.has(offerRowKey(row))) next.delete(offerRowKey(row));
     const changed = matches.some(row => {
       const previous = next.get(offerRowKey(row));
       return previous === undefined || priceChanged(row.sortPrice, previous);
@@ -202,8 +227,10 @@ export function createMonitor(api, collect = collectPrices, telegram) {
       if (!watch) return;
       let output;
       let error;
+      const goods = watch.settings.kind === 'goods';
       try {
-        output = await collect(watch.settings);
+        output = await (goods ? collectGoodsPrices : collect)(watch.settings);
+        if (goods && output) output = { ...output, rows: output.rows.map(row => ({ ...row, sortPrice: row.best.price })) };
       } catch (failure) {
         error = failure.message;
       }
@@ -211,21 +238,23 @@ export function createMonitor(api, collect = collectPrices, telegram) {
         const watches = await getWatches();
         const current = watches.find(item => item.id === id && item.enabled && item.revision === watch.revision);
         if (!current) return;
-        if (output) output = await remember(current.settings, output);
-        const matches = groupOffers(output?.rows ?? []).matches;
-        const comparable = output?.rows.filter(item => canCheckThreshold(item, current.settings.basis)) ?? [];
-        const unverified = new Set(output?.rows.filter(item => !canCheckThreshold(item, current.settings.basis)).map(offerRowKey));
+        if (output && !goods) output = await remember(current.settings, output);
+        const rows = output?.rows ?? [];
+        const matches = goods ? rows.filter(row => inGoodsPriceRange(row.sortPrice, current.settings)) : groupOffers(rows).matches;
+        const comparable = goods ? rows : rows.filter(item => canCheckThreshold(item, current.settings.basis));
+        const unverified = new Set(goods ? [] : rows.filter(item => !canCheckThreshold(item, current.settings.basis)).map(offerRowKey));
         current.lastRun = output ? {
-          checkedAt: output.checkedAt, price: comparable[0]?.sortPrice ?? null,
+          checkedAt: output.checkedAt, price: (goods ? matches : comparable)[0]?.sortPrice ?? null,
           rows: output.rows.length, matches: matches.length, coverage: output.coverage,
           limited: output.coverage.some(source => source.blocked || source.error),
         } : { checkedAt: Date.now(), price: null, rows: 0, error };
         if (output) {
           const snapshot = { ...output, rows: output.rows.map(({ history, ...row }) => row) };
           current.lastResult = snapshot;
-          const complete = !current.lastRun.limited && comparable.length > 0;
+          const complete = !current.lastRun.limited && (goods || comparable.length > 0);
           const legacy = current.lastAlert?.rearmed ? [] : current.lastAlert?.results?.rows.map(row => [offerRowKey(row), row.sortPrice]);
-          const chromeDelivery = await deliver(current.chromePrices ?? legacy, matches, comparable, unverified, complete, () => notify(current, matches));
+          const chromeDelivery = await deliver(current.chromePrices ?? legacy, matches, comparable, unverified, complete,
+            () => notify(current, matches), goods ? (price, earlier) => price !== earlier : undefined);
           current.chromePrices = chromeDelivery.prices;
           current.lastRun.notificationError = chromeDelivery.error;
           let notified = chromeDelivery.sent;
@@ -238,7 +267,7 @@ export function createMonitor(api, collect = collectPrices, telegram) {
             current.lastRun.telegramError = delivery.error;
             notified ||= delivery.sent;
           }
-          if (notified) current.lastAlert = { results: { ...snapshot, rows: groupOffers(snapshot.rows).matches } };
+          if (notified) current.lastAlert = { results: { ...snapshot, rows: matches.map(({ history, ...row }) => row) } };
         }
         await setWatches(watches);
       });
@@ -249,15 +278,19 @@ export function createMonitor(api, collect = collectPrices, telegram) {
   }
 
   async function save(fields, id) {
-    const settings = settingsOf(fields);
+    const goods = fields.kind === 'goods';
+    const settings = goods ? goodsWatchSettings(fields) : settingsOf(fields);
     const watch = await update(async () => {
       const watches = await getWatches();
-      const same = watches.find(item => productKey(item.settings) === productKey(settings));
+      const same = watches.find(item => watchKeyOf(item.settings) === watchKeyOf(settings));
       const existing = id ? watches.find(item => item.id === id) : same;
       if (id && !existing) throw new Error('Наблюдение уже удалено.');
+      if (existing && (existing.settings.kind === 'goods') !== goods) throw new Error('Тип отслеживания изменить нельзя.');
       if (same && existing && same.id !== existing.id) throw new Error('Такой товар уже отслеживается.');
-      const keep = existing && same === existing && existing.settings.threshold === settings.threshold
-        && (existing.settings.minimumPrice ?? 0) === settings.minimumPrice && existing.settings.basis === settings.basis;
+      const keep = existing && same === existing && (goods
+        ? existing.settings.minimumPrice === settings.minimumPrice && existing.settings.maximumPrice === settings.maximumPrice
+        : existing.settings.threshold === settings.threshold && (existing.settings.minimumPrice ?? 0) === settings.minimumPrice
+          && existing.settings.basis === settings.basis);
       const item = { ...(keep ? existing : {}), id: existing?.id ?? crypto.randomUUID(), enabled: true, settings, revision: crypto.randomUUID() };
       if (existing) watches.splice(watches.indexOf(existing), 1, item);
       else watches.push(item);
@@ -301,7 +334,7 @@ export function createMonitor(api, collect = collectPrices, telegram) {
   return { restore, getWatches, runWatch, save, change, openOffer,
     manualGoods: (fields, { signal, progress, partial } = {}) => queue(() => {
       signal?.throwIfAborted();
-      return collectGoods(fields, progress, signal, partial);
+      return collectGoodsPrices(fields, progress, signal, partial);
     }),
     manual: (fields, { signal, progress, partial } = {}) => queue(async () => {
       signal?.throwIfAborted();

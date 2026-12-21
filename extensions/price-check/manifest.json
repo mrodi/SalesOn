@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SalesOn — проверка цен",
-  "version": "0.6.22",
+  "version": "0.6.25",
   "description": "Сравнение цен на товары и уведомления о снижении цен на смартфоны.",
   "permissions": ["scripting", "storage", "alarms", "notifications"],
   "optional_host_permissions": ["https://*/*"],
